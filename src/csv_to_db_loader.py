@@ -35,6 +35,7 @@ import logging
 import shutil
 import sys
 
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -665,7 +666,8 @@ def main():
         )
 
         script_name = Path(__file__).name
-        logging.info("%s started.", script_name)
+        started_at = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+        logging.info("%s started at %s.", script_name, started_at)
         logging.info("step_1: Reading configuration file started.")
         logging.info("step_1 completed successfully.")
         logging.info("step_2: Configuring logging and directories started.")
