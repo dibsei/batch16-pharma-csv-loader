@@ -65,6 +65,7 @@ string_columns = [
 ]
 
 
+# Part A: Read runtime settings from config/settings.ini.
 def load_config():
     config_path = base_dir / "config" / "settings.ini"
 
@@ -83,6 +84,7 @@ def resolve_path(path_value):
     return base_dir / Path(path_value)
 
 
+# Part A: Log every operation to stdout and the configured log file.
 def setup_logging(log_file):
     log_path = resolve_path(log_file)
 
@@ -104,6 +106,7 @@ def setup_logging(log_file):
     )
 
 
+# Part A: Create and verify the PostgreSQL connection.
 def create_db_engine(config):
     db = config["database"]
 
@@ -131,6 +134,7 @@ def create_db_engine(config):
     return engine
 
 
+# Part A: Execute the table DDL in a transaction.
 def initialize_database(engine, sql_init_file):
     sql_path = resolve_path(sql_init_file)
 
@@ -150,6 +154,7 @@ def initialize_database(engine, sql_init_file):
     )
 
 
+# Part A: Create the required runtime directories when absent.
 def create_directories(config):
     paths = config["paths"]
 
@@ -167,6 +172,7 @@ def create_directories(config):
         )
 
 
+# Parts B and D: Persist rejected or successful file metrics.
 def write_audit(
     engine,
     file_name,
@@ -209,6 +215,7 @@ def write_audit(
         )
 
 
+# Parts B and D: Move processed files to their final directory.
 def move_file(file_path, destination_directory):
     destination = destination_directory / file_path.name
 
@@ -223,6 +230,7 @@ def move_file(file_path, destination_directory):
     return destination
 
 
+# Part B: Audit and divert a file that fails validation.
 def reject_file(
     engine,
     file_path,
@@ -253,6 +261,7 @@ def reject_file(
     )
 
 
+# Part B: Check the header for all nine required columns.
 def validate_schema(file_path):
     header_df = pd.read_csv(
         file_path,
@@ -271,6 +280,7 @@ def validate_schema(file_path):
     return missing_columns
 
 
+# Part C: Clean, transform, and deduplicate validated CSV data.
 def clean_dataframe(file_path):
     df = pd.read_csv(file_path)
 
@@ -287,6 +297,7 @@ def clean_dataframe(file_path):
         for column in df.columns
     ]
 
+    # Part C: Trim and uppercase string fields; blanks become nulls.
     for column in string_columns:
         df[column] = (
             df[column]
@@ -298,6 +309,7 @@ def clean_dataframe(file_path):
 
     rows_before_mandatory_check = len(df)
 
+    # Part C: Remove rows missing mandatory order or drug identifiers.
     df = df.dropna(
         subset=["order_id", "drug_code"]
     ).copy()
@@ -312,6 +324,7 @@ def clean_dataframe(file_path):
         invalid_rows_removed
     )
 
+    # Part C: Cast numeric fields and default missing rebates to zero.
     df["rebate_pct"] = (
         pd.to_numeric(
             df["rebate_pct"],
@@ -331,6 +344,7 @@ def clean_dataframe(file_path):
         errors="raise"
     ).astype(float)
 
+    # Part C: Normalize mixed input dates for the SQL DATE column.
     df["order_date"] = pd.to_datetime(
         df["order_date"],
         format="mixed",
@@ -340,6 +354,7 @@ def clean_dataframe(file_path):
 
     rows_before_deduplication = len(df)
 
+    # Part C: Keep the last occurrence of each order ID.
     df = df.drop_duplicates(
         subset=["order_id"],
         keep="last"
@@ -354,12 +369,14 @@ def clean_dataframe(file_path):
         duplicates_removed
     )
 
+    # Part C: Calculate the rebate-adjusted amount for each order.
     df["net_amount"] = (
         df["vials_qty"]
         * df["unit_price"]
         * (1 - df["rebate_pct"] / 100.0)
     ).round(2)
 
+    # Part C: Map the source status field to the target schema.
     df = df.rename(
         columns={"status": "order_status"}
     )
@@ -380,6 +397,7 @@ def clean_dataframe(file_path):
     return df[target_columns], rows_read
 
 
+# Part D: Load cleaned rows and the success audit transactionally.
 def load_dataframe(
     engine,
     df,
@@ -388,6 +406,7 @@ def load_dataframe(
 ):
     order_ids = df["order_id"].tolist()
 
+    # Part D: Delete matching keys first to make reruns idempotent.
     delete_query = text("""
         delete from pharma_clean_orders
         where order_id in :order_ids
@@ -424,6 +443,7 @@ def load_dataframe(
                 {"order_ids": order_ids}
             )
 
+        # Part D: Append the cleaned batch to pharma_clean_orders.
         df.to_sql(
             name="pharma_clean_orders",
             con=conn,
@@ -432,6 +452,7 @@ def load_dataframe(
             method="multi"
         )
 
+        # Part D: Record rows read and loaded for traceability.
         conn.execute(
             audit_query,
             {
@@ -443,6 +464,7 @@ def load_dataframe(
         )
 
 
+# Parts B-D: Apply validation, cleansing, loading, and file routing.
 def process_file(
     engine,
     file_path,
@@ -461,6 +483,7 @@ def process_file(
         file_size_kb
     )
 
+    # Part B: Reject files below the configured size threshold.
     if file_size_kb < min_file_size_kb:
         reject_file(
             engine=engine,
@@ -472,6 +495,7 @@ def process_file(
         return
 
     try:
+        # Part B: Reject files whose header is incomplete.
         missing_columns = validate_schema(file_path)
 
         if missing_columns:
@@ -502,6 +526,7 @@ def process_file(
             file_size_kb=file_size_kb,
         )
 
+        # Part D: Archive only after a successful database transaction.
         destination = move_file(
             file_path,
             archive_directory
@@ -540,6 +565,7 @@ def process_file(
         )
 
 
+# Section 4: Log the target and audit table verification outputs.
 def verify_database(engine):
     logging.info(
         "Starting database verification."
@@ -608,6 +634,7 @@ def verify_database(engine):
         )
 
 
+# Parts A-D: Orchestrate initialization and sorted CSV processing.
 def main():
     engine = None
 
