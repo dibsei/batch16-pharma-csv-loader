@@ -747,7 +747,8 @@ def main():
             logging.info("step_14: Database engine disposed successfully.")
 
         if completed_successfully:
-            logging.info("%s completed successfully.", script_name)
+            completed_at = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+            logging.info("%s completed at %s.", script_name, completed_at)
 
 
 if __name__ == "__main__":
