@@ -119,7 +119,7 @@ def create_db_engine(config):
         database=db["dbname"],
     )
 
-    logging.info("Initializing PostgreSQL connection.")
+    logging.info("step_3: Connecting to PostgreSQL started.")
 
     engine = create_engine(
         database_url,
@@ -129,7 +129,7 @@ def create_db_engine(config):
     with engine.connect() as conn:
         conn.execute(text("select 1"))
 
-    logging.info("Database connection established successfully.")
+    logging.info("step_3: PostgreSQL connection completed successfully.")
 
     return engine
 
@@ -143,13 +143,15 @@ def initialize_database(engine, sql_init_file):
             f"SQL initialization file not found: {sql_path}"
         )
 
+    logging.info("step_4: Database table initialization started.")
+
     sql_script = sql_path.read_text(encoding="utf-8")
 
     with engine.begin() as conn:
         conn.exec_driver_sql(sql_script)
 
     logging.info(
-        "Database tables initialized using %s.",
+        "step_4: Database tables initialized successfully using %s.",
         sql_path.name
     )
 
@@ -254,7 +256,7 @@ def reject_file(
     )
 
     logging.warning(
-        "Rejected file %s: %s. Moved to %s.",
+        "step_7: Rejected %s: %s. Moved to %s.",
         file_path.name,
         remarks,
         destination
@@ -282,12 +284,14 @@ def validate_schema(file_path):
 
 # Part C: Clean, transform, and deduplicate validated CSV data.
 def clean_dataframe(file_path):
+    logging.info("step_8: Reading %s started.", file_path.name)
+
     df = pd.read_csv(file_path)
 
     rows_read = len(df)
 
     logging.info(
-        "%s contains %s raw rows.",
+        "step_8 completed successfully for %s (%s raw rows).",
         file_path.name,
         rows_read
     )
@@ -319,7 +323,7 @@ def clean_dataframe(file_path):
     )
 
     logging.info(
-        "%s invalid rows removed due to missing "
+        "step_9: %s invalid rows removed due to missing "
         "order_id or drug_code.",
         invalid_rows_removed
     )
@@ -365,7 +369,7 @@ def clean_dataframe(file_path):
     )
 
     logging.info(
-        "%s duplicate order rows removed.",
+        "step_9: %s duplicate order rows removed.",
         duplicates_removed
     )
 
@@ -375,6 +379,8 @@ def clean_dataframe(file_path):
         * df["unit_price"]
         * (1 - df["rebate_pct"] / 100.0)
     ).round(2)
+
+    logging.info("step_10: Net amount calculation completed successfully.")
 
     # Part C: Map the source status field to the target schema.
     df = df.rename(
@@ -437,13 +443,21 @@ def load_dataframe(
     """)
 
     with engine.begin() as conn:
+        logging.info(
+            "step_11: Idempotent delete started for %s order IDs.",
+            len(order_ids)
+        )
+
         if order_ids:
             conn.execute(
                 delete_query,
                 {"order_ids": order_ids}
             )
 
+        logging.info("step_11 completed successfully.")
+
         # Part D: Append the cleaned batch to pharma_clean_orders.
+        logging.info("step_12: Loading cleaned rows and audit record started.")
         df.to_sql(
             name="pharma_clean_orders",
             con=conn,
@@ -463,6 +477,8 @@ def load_dataframe(
             },
         )
 
+    logging.info("step_12 completed successfully.")
+
 
 # Parts B-D: Apply validation, cleansing, loading, and file routing.
 def process_file(
@@ -478,7 +494,7 @@ def process_file(
     )
 
     logging.info(
-        "Processing %s (%.2f KB).",
+        "step_6: Validating %s (%.2f KB).",
         file_path.name,
         file_size_kb
     )
@@ -513,6 +529,11 @@ def process_file(
             )
             return
 
+        logging.info(
+            "step_6 completed successfully for %s.",
+            file_path.name
+        )
+
         cleaned_df, rows_read = clean_dataframe(
             file_path
         )
@@ -533,13 +554,13 @@ def process_file(
         )
 
         logging.info(
-            "Successfully loaded %s rows from %s.",
+            "step_12: Successfully loaded %s rows from %s.",
             len(cleaned_df),
             file_path.name
         )
 
         logging.info(
-            "Archived file at %s.",
+            "step_13: File archived successfully at %s.",
             destination
         )
 
@@ -567,9 +588,7 @@ def process_file(
 
 # Section 4: Log the target and audit table verification outputs.
 def verify_database(engine):
-    logging.info(
-        "Starting database verification."
-    )
+    logging.info("Verification: Database validation started.")
 
     with engine.connect() as conn:
         orders = conn.execute(
@@ -606,7 +625,7 @@ def verify_database(engine):
         ).mappings().all()
 
     logging.info(
-        "pharma_clean_orders contains %s rows.",
+        "Verification: pharma_clean_orders contains %s rows.",
         len(orders)
     )
 
@@ -620,7 +639,7 @@ def verify_database(engine):
         )
 
     logging.info(
-        "csv_load_audit contains %s rows.",
+        "Verification: csv_load_audit contains %s rows.",
         len(audits)
     )
 
@@ -637,6 +656,7 @@ def verify_database(engine):
 # Parts A-D: Orchestrate initialization and sorted CSV processing.
 def main():
     engine = None
+    completed_successfully = False
 
     try:
         config = load_config()
@@ -644,11 +664,15 @@ def main():
             config["paths"]["log_file"]
         )
 
-        logging.info(
-            "CSV ingestion pipeline started."
-        )
+        script_name = Path(__file__).name
+        logging.info("%s started.", script_name)
+        logging.info("step_1: Reading configuration file started.")
+        logging.info("step_1 completed successfully.")
+        logging.info("step_2: Configuring logging and directories started.")
 
         create_directories(config)
+
+        logging.info("step_2 completed successfully.")
 
         engine = create_db_engine(config)
 
@@ -674,8 +698,15 @@ def main():
             "min_file_size_kb"
         )
 
+        logging.info("step_5: Scanning incoming CSV files started.")
+
         csv_files = sorted(
             incoming_directory.glob("*.csv")
+        )
+
+        logging.info(
+            "step_5 completed successfully; %s CSV files found.",
+            len(csv_files)
         )
 
         if not csv_files:
@@ -695,9 +726,7 @@ def main():
 
         verify_database(engine)
 
-        logging.info(
-            "CSV ingestion pipeline completed successfully."
-        )
+        completed_successfully = True
 
         return 0
 
@@ -713,9 +742,10 @@ def main():
         if engine is not None:
             engine.dispose()
 
-            logging.info(
-                "Database engine disposed."
-            )
+            logging.info("step_14: Database engine disposed successfully.")
+
+        if completed_successfully:
+            logging.info("%s completed successfully.", script_name)
 
 
 if __name__ == "__main__":
