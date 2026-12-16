@@ -37,6 +37,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 
+# Anchor configured relative paths to the project root.
 base_dir = Path(__file__).resolve().parent.parent
 script_name = Path(__file__).name
 
@@ -46,6 +47,7 @@ def resolve_path(path_value):
 
 
 def load_config():
+    # Keep credentials and business thresholds outside source code.
     config_path = (
         base_dir
         / "config"
@@ -70,6 +72,7 @@ def load_config():
 
 
 def setup_logging(log_file):
+    # Send the same concise records to the terminal and run log.
     log_path = resolve_path(log_file)
 
     log_path.parent.mkdir(
@@ -121,6 +124,7 @@ def log_step_completed(step_number):
 
 
 def create_db_engine(config):
+    # Build the URL without exposing database credentials in logs.
     db = config["database"]
 
     database_url = URL.create(
@@ -141,6 +145,7 @@ def create_db_engine(config):
         pool_pre_ping=True
     )
 
+    # Fail early when PostgreSQL is unavailable.
     with engine.connect() as conn:
         conn.execute(text("select 1"))
 
@@ -152,6 +157,7 @@ def create_db_engine(config):
 
 
 def initialize_database(engine, sql_file):
+    # Apply the DDL before transformed records are loaded.
     sql_path = resolve_path(sql_file)
 
     if not sql_path.exists():
@@ -172,6 +178,7 @@ def initialize_database(engine, sql_file):
 
 
 def clean_string_column(series, uppercase=True):
+    # Treat whitespace-only values as missing after trimming.
     cleaned = (
         series
         .astype("string")
@@ -186,6 +193,7 @@ def clean_string_column(series, uppercase=True):
 
 
 def read_input_files(config):
+    # Resolve and validate all required source files together.
     incoming_dir = resolve_path(
         config["paths"]["incoming_dir"]
     )
@@ -237,6 +245,7 @@ def read_input_files(config):
 def standardize_erp_data(erp_df):
     df = erp_df.copy()
 
+    # Normalize identifiers used by joins, filters and grouping.
     identifier_columns = [
         "order_id",
         "hcp_id",
@@ -268,6 +277,7 @@ def standardize_erp_data(erp_df):
 
     original_count = len(df)
 
+    # The latest ERP occurrence is authoritative for each order.
     df = df.drop_duplicates(
         subset=["order_id"],
         keep="last"
@@ -308,6 +318,7 @@ def standardize_adjustments(adjustments_df):
         errors="coerce"
     )
 
+    # Retain the latest manual adjustment for each order.
     df = df.drop_duplicates(
         subset=["order_id"],
         keep="last"
@@ -339,6 +350,7 @@ def standardize_pricing(pricing_df):
         errors="raise"
     ).astype(float)
 
+    # Convert CSV boolean text into strict True/False values.
     df["requires_cold_chain"] = (
         df["requires_cold_chain"]
         .astype("string")
@@ -369,6 +381,7 @@ def apply_quarantine_rules(erp_df, pricing_df):
 
     df["rejection_reason"] = pd.NA
 
+    # Apply rules in priority order so each row has one reason.
     missing_hcp = df["hcp_id"].isna()
 
     df.loc[
@@ -408,6 +421,7 @@ def apply_quarantine_rules(erp_df, pricing_df):
         "rejection_reason"
     ] = "Unknown or missing drug code"
 
+    # Partition invalid rows before downstream enrichment.
     quarantine_source = df[
         df["rejection_reason"].notna()
     ].copy()
@@ -480,6 +494,7 @@ def enrich_and_calculate(
         "gold_order_threshold"
     )
 
+    # Attach pricing first, then optional field adjustments.
     df = valid_df.merge(
         pricing_df,
         on="drug_code",
@@ -499,6 +514,7 @@ def enrich_and_calculate(
         validate="one_to_one"
     )
 
+    # Manual status overrides take precedence over ERP status.
     df["order_status"] = (
         df["override_status"]
         .combine_first(df["erp_status"])
@@ -509,6 +525,7 @@ def enrich_and_calculate(
         df["order_status"] == "CANCELLED"
     ).sum()
 
+    # Cancelled orders are valid but not billable.
     df = df[
         df["order_status"] != "CANCELLED"
     ].copy()
@@ -518,6 +535,7 @@ def enrich_and_calculate(
         cancelled_count
     )
 
+    # Harmonize mixed source dates to database-ready values.
     df["order_date"] = pd.to_datetime(
         df["order_date"],
         format="mixed",
@@ -525,6 +543,7 @@ def enrich_and_calculate(
         errors="raise"
     ).dt.date
 
+    # Prefer manual rebates and enforce the configured cap.
     base_rebate = (
         df["override_rebate_pct"]
         .combine_first(df["erp_rebate_pct"])
@@ -542,6 +561,7 @@ def enrich_and_calculate(
         .astype(int)
     )
 
+    # Compute monetary fields vectorially and round to cents.
     df["gross_amount"] = (
         df["vials_qty"]
         * df["wac_unit_price"]
@@ -565,6 +585,7 @@ def enrich_and_calculate(
         + df["cold_chain_fee"]
     ).round(2)
 
+    # Test the highest tier first because thresholds overlap.
     tier_conditions = [
         (
             df["final_net_revenue"]
@@ -626,6 +647,7 @@ def enrich_and_calculate(
 def create_territory_summary(final_df):
     working_df = final_df.copy()
 
+    # Derive conditional measures before grouping by territory.
     working_df["delivered_indicator"] = (
         working_df["order_status"]
         .eq("DELIVERED")
@@ -642,6 +664,7 @@ def create_territory_summary(final_df):
         )
     )
 
+    # Produce one reporting row per territory.
     summary_df = (
         working_df
         .groupby(
@@ -724,6 +747,7 @@ def persist_outputs(
         "Beginning transactional database load."
     )
 
+    # Refresh all tables atomically to keep reruns idempotent.
     with engine.begin() as conn:
         conn.exec_driver_sql(
             "truncate table "
@@ -782,6 +806,7 @@ def verify_outputs(engine):
     }
 
     with engine.connect() as conn:
+        # Stop the run when persisted counts differ from expectations.
         for table_name, expected_count in (
             expected_counts.items()
         ):
