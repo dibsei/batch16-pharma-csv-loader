@@ -37,6 +37,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 
+# Part A: Configuration, logging and schema setup
+
 # Anchor configured relative paths to the project root.
 base_dir = Path(__file__).resolve().parent.parent
 script_name = Path(__file__).name
@@ -176,6 +178,8 @@ def initialize_database(engine, sql_file):
         "Database tables initialized."
     )
 
+
+# Part B: Standardization, deduplication and quarantine
 
 def clean_string_column(series, uppercase=True):
     # Treat whitespace-only values as missing after trimming.
@@ -470,6 +474,8 @@ def apply_quarantine_rules(erp_df, pricing_df):
     return valid_df, quarantine_df
 
 
+# Part C: Multi-source enrichment and business rules
+
 def enrich_and_calculate(
     valid_df,
     pricing_df,
@@ -644,6 +650,8 @@ def enrich_and_calculate(
     return final_df
 
 
+# Part D: Territory rollup aggregation
+
 def create_territory_summary(final_df):
     working_df = final_df.copy()
 
@@ -736,6 +744,8 @@ def create_territory_summary(final_df):
 
     return summary_df
 
+
+# Part E: Idempotent persistence and verification
 
 def persist_outputs(
     engine,
